@@ -153,7 +153,13 @@ export function mergeLayoutsIntoSnapshot(snapshot, layouts) {
       continue
     }
     const existing = snapshot.layouts[String(normalized.id)]
-    if (existing?.backgroundPdf && !normalized.backgroundPdf) {
+    // Only reuse the downloaded PDF while the layout still points at the same
+    // background, otherwise syncBadgePrintAssets would never fetch the new one.
+    if (
+      existing?.backgroundPdf &&
+      !normalized.backgroundPdf &&
+      existing.background === normalized.background
+    ) {
       normalized.backgroundPdf = existing.backgroundPdf
     }
     snapshot.layouts[String(normalized.id)] = normalized
