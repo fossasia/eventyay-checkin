@@ -112,6 +112,7 @@ describe('normalize + memory index', () => {
         name: 'Default',
         default: true,
         layout: '[]',
+        background: '/media/pub/bg.pdf',
         backgroundPdf: 'JVBERi0x'
       }
     ])
@@ -126,6 +127,25 @@ describe('normalize + memory index', () => {
     ])
     expect(snapshot.layouts['7'].backgroundPdf).toBe('JVBERi0x')
     expect(snapshot.layouts['7'].background).toBe('/media/pub/bg.pdf')
+  })
+
+  it.each([
+    ['changes', '/media/pub/new.pdf'],
+    ['is removed', undefined]
+  ])('drops the synced background PDF when the layout background %s', (_, background) => {
+    const snapshot = createEmptySnapshot('org', 'evt')
+    mergeLayoutsIntoSnapshot(snapshot, [
+      {
+        id: 7,
+        name: 'Default',
+        layout: '[]',
+        background: '/media/pub/old.pdf',
+        backgroundPdf: 'JVBERi0x'
+      }
+    ])
+    mergeLayoutsIntoSnapshot(snapshot, [{ id: 7, name: 'Default', layout: '[]', background }])
+    expect(snapshot.layouts['7'].backgroundPdf).toBeNull()
+    expect(snapshot.layouts['7'].background).toBe(background || null)
   })
 })
 
