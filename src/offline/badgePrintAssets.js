@@ -1,4 +1,4 @@
-import { resolveServerUrl } from '@/utils/serverUrl'
+import { normalizeServerUrl, resolveServerUrl } from '@/utils/serverUrl'
 
 export const PRINT_ASSET_PATHS = {
   regular: '/static/fonts/OpenSans-Regular.ttf',
@@ -37,19 +37,41 @@ function joinUrl(baseUrl, path) {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`
 }
 
+function originOf(url) {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
+
+// The device token is only for the check-in server. A layout's background can be an absolute URL
+// on another host, and that host must not receive it.
+function isServerUrl(baseUrl, url) {
+  const origin = originOf(url)
+  return (
+    origin !== null &&
+    (origin === originOf(resolveServerUrl(baseUrl)) ||
+      origin === originOf(normalizeServerUrl(baseUrl)))
+  )
+}
+
 async function fetchAssetBytes(baseUrl, apitoken, pathOrUrl) {
   const raw = String(pathOrUrl || '').trim()
   if (!raw) {
     return null
   }
   const url = /^https?:\/\//i.test(raw) ? raw : joinUrl(baseUrl, raw)
+  const headers = {
+    Accept: 'application/pdf, image/*, font/ttf, application/octet-stream, */*'
+  }
+  if (isServerUrl(baseUrl, url)) {
+    headers.Authorization = `Device ${apitoken}`
+  }
   try {
     const response = await fetch(url, {
       credentials: 'omit',
-      headers: {
-        Authorization: `Device ${apitoken}`,
-        Accept: 'application/pdf, image/*, font/ttf, application/octet-stream, */*'
-      }
+      headers
     })
     if (!response.ok) {
       return null
