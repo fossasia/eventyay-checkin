@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CheckIcon } from '@heroicons/vue/20/solid'
 import StandardButton from '@/components/Common/StandardButton.vue'
@@ -34,12 +34,17 @@ const copiedState = reactive({
   chrome: false,
   firefox: false
 })
-const copyError = ref('')
 const liveAnnouncement = ref('')
 const copyTimers = {
   chrome: null,
   firefox: null
 }
+const latestCopyRequestIds = {
+  chrome: 0,
+  firefox: 0
+}
+let latestAnnouncementRequestId = 0
+let isUnmounted = false
 
 const chromeKioskCommand = computed(() => buildChromeKioskCommand(props.targetUrl))
 const firefoxKioskCommand = computed(() => buildFirefoxKioskCommand(props.targetUrl))
@@ -70,24 +75,43 @@ function clearBrowserTimer(browser) {
   }
 }
 
+async function announceCopySuccess(browser, requestId) {
+  const announcementId = ++latestAnnouncementRequestId
+  liveAnnouncement.value = ''
+  await nextTick()
+  if (
+    isUnmounted ||
+    announcementId !== latestAnnouncementRequestId ||
+    requestId !== latestCopyRequestIds[browser]
+  ) {
+    return
+  }
+  liveAnnouncement.value = `${browser} ${t('common.copied')}`
+}
+
 async function copyKioskCommand(command, browser) {
-  copyError.value = ''
+  const requestId = ++latestCopyRequestIds[browser]
   try {
     if (!navigator?.clipboard?.writeText) {
       throw new Error('Clipboard API unavailable')
     }
     await navigator.clipboard.writeText(command)
+    if (isUnmounted || requestId !== latestCopyRequestIds[browser]) {
+      return
+    }
     clearBrowserTimer(browser)
     copiedState[browser] = true
-    liveAnnouncement.value = `${browser} ${t('common.copied')}`
     copyTimers[browser] = setTimeout(() => {
       copiedState[browser] = false
       copyTimers[browser] = null
     }, COPIED_RESET_DELAY_MS)
+    await announceCopySuccess(browser, requestId)
   } catch {
+    if (isUnmounted || requestId !== latestCopyRequestIds[browser]) {
+      return
+    }
     clearBrowserTimer(browser)
     copiedState[browser] = false
-    copyError.value = `${t('kiosk.copy_failed_title')}: ${t('kiosk.copy_failed_desc')}`
     notificationStore.addNotification(
       [t('kiosk.copy_failed_title'), t('kiosk.copy_failed_desc')],
       'warning'
@@ -96,6 +120,7 @@ async function copyKioskCommand(command, browser) {
 }
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   clearBrowserTimer('chrome')
   clearBrowserTimer('firefox')
 })
@@ -167,14 +192,6 @@ onBeforeUnmount(() => {
 
     <p role="status" aria-live="polite" class="sr-only">
       {{ liveAnnouncement }}
-    </p>
-
-    <p
-      v-if="copyError"
-      role="alert"
-      class="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-left text-xs text-body"
-    >
-      {{ copyError }}
     </p>
   </div>
 </template>
