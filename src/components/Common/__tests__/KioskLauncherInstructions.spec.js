@@ -24,6 +24,12 @@ async function flushMicrotasks() {
   await nextTick()
 }
 
+async function flushAnnouncement() {
+  await flushMicrotasks()
+  await vi.advanceTimersByTimeAsync(0)
+  await nextTick()
+}
+
 describe('KioskLauncherInstructions.vue', () => {
   const targetUrl = 'https://access.eventyay.com/?kiosk=true'
   let pinia
@@ -80,7 +86,7 @@ describe('KioskLauncherInstructions.vue', () => {
     const firefoxBtn = wrapper.find('[data-testid="copy-firefox-command"]')
 
     await chromeBtn.trigger('click')
-    await flushMicrotasks()
+    await flushAnnouncement()
 
     expect(writeTextMock).toHaveBeenCalledWith(buildChromeKioskCommand(targetUrl))
     expect(chromeBtn.classes()).toContain('btn-success')
@@ -148,7 +154,7 @@ describe('KioskLauncherInstructions.vue', () => {
     await chromeBtn.trigger('click')
 
     secondCopy.resolve()
-    await flushMicrotasks()
+    await flushAnnouncement()
 
     expect(chromeBtn.classes()).toContain('btn-success')
     expect(chromeBtn.text()).toBe('Copied!')
@@ -189,7 +195,7 @@ describe('KioskLauncherInstructions.vue', () => {
     expect(addNotificationSpy).toHaveBeenCalledTimes(1)
 
     firstCopy.resolve()
-    await flushMicrotasks()
+    await flushAnnouncement()
 
     expect(chromeBtn.classes()).toContain('btn-primary')
     expect(chromeBtn.text()).toBe('Copy Chrome command')
@@ -229,10 +235,14 @@ describe('KioskLauncherInstructions.vue', () => {
     })
 
     await chromeBtn.trigger('click')
-    await flushMicrotasks()
+    await flushAnnouncement()
 
     await chromeBtn.trigger('click')
     await flushMicrotasks()
+    expect(statusEl.text()).toBe('')
+
+    await vi.advanceTimersByTimeAsync(0)
+    await nextTick()
 
     observer.disconnect()
 
@@ -251,11 +261,11 @@ describe('KioskLauncherInstructions.vue', () => {
     await chromeBtn.trigger('click')
     await firefoxBtn.trigger('click')
 
-    // Resolve Chrome and immediately resolve Firefox before nextTick completes
+    // Resolve Chrome so its announcement timer is scheduled, then resolve Firefox before the timer runs
     chromeCopy.resolve()
-    await Promise.resolve()
-    firefoxCopy.resolve()
     await flushMicrotasks()
+    firefoxCopy.resolve()
+    await flushAnnouncement()
 
     expect(wrapper.find('[role="status"]').text()).toBe('firefox Copied!')
   })
