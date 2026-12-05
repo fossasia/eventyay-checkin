@@ -44,6 +44,7 @@ const latestCopyRequestIds = {
   firefox: 0
 }
 let latestAnnouncementRequestId = 0
+let announcementTimer = null
 let isUnmounted = false
 
 const chromeKioskCommand = computed(() => buildChromeKioskCommand(props.targetUrl))
@@ -75,8 +76,16 @@ function clearBrowserTimer(browser) {
   }
 }
 
+function clearAnnouncementTimer() {
+  if (announcementTimer) {
+    clearTimeout(announcementTimer)
+    announcementTimer = null
+  }
+}
+
 async function announceCopySuccess(browser, requestId) {
   const announcementId = ++latestAnnouncementRequestId
+  clearAnnouncementTimer()
   liveAnnouncement.value = ''
   await nextTick()
   if (
@@ -86,7 +95,17 @@ async function announceCopySuccess(browser, requestId) {
   ) {
     return
   }
-  liveAnnouncement.value = `${browser} ${t('common.copied')}`
+  announcementTimer = setTimeout(() => {
+    announcementTimer = null
+    if (
+      isUnmounted ||
+      announcementId !== latestAnnouncementRequestId ||
+      requestId !== latestCopyRequestIds[browser]
+    ) {
+      return
+    }
+    liveAnnouncement.value = `${browser} ${t('common.copied')}`
+  }, 0)
 }
 
 async function copyKioskCommand(command, browser) {
@@ -121,6 +140,7 @@ async function copyKioskCommand(command, browser) {
 
 onBeforeUnmount(() => {
   isUnmounted = true
+  clearAnnouncementTimer()
   clearBrowserTimer('chrome')
   clearBrowserTimer('firefox')
 })
