@@ -309,13 +309,15 @@ loadingStore.contentLoaded()
             :show-registration-steps="true"
           />
 
-          <StandardButton
-            type="button"
-            :text="t('auth.kiosk_registered_button')"
-            variant="primary"
-            block
-            @click="proceedToDeviceRegistration"
-          />
+          <div class="pt-2 sm:pt-3">
+            <StandardButton
+              type="button"
+              :text="t('auth.kiosk_registered_button')"
+              variant="primary"
+              block
+              @click="proceedToDeviceRegistration"
+            />
+          </div>
         </div>
 
         <div v-else-if="showScanner" key="scanner" class="space-y-4">
