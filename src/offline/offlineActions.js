@@ -51,7 +51,11 @@ export function evaluateLocalRedeem(index, secret, { listId, type = 'entry' } = 
   return { ok: true, alreadyRedeemed: false, position, status: 'ok' }
 }
 
-export function applyLocalCheckin(index, position, { listId, type = 'entry', datetime = null } = {}) {
+export function applyLocalCheckin(
+  index,
+  position,
+  { listId, type = 'entry', datetime = null } = {}
+) {
   const next = {
     ...position,
     checkins: [
@@ -90,26 +94,29 @@ export async function flushPendingRedeems(index, { url, apitoken, organizer }) {
 
   for (const item of pending) {
     try {
-      const response = await fetch(`${String(url).replace(/\/+$/, '')}/api/v1/organizers/${organizer}/checkin/redeem/`, {
-        method: 'POST',
-        credentials: 'omit',
-        headers: {
-          Authorization: `Device ${apitoken}`,
-          Accept: 'application/json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          secret: item.secret,
-          source_type: 'barcode',
-          lists: item.lists,
-          type: item.type || 'entry',
-          force: false,
-          ignore_unpaid: false,
-          nonce: item.nonce,
-          datetime: item.datetime || null,
-          questions_supported: false
-        })
-      })
+      const response = await fetch(
+        `${String(url).replace(/\/+$/, '')}/api/v1/organizers/${organizer}/checkin/redeem/`,
+        {
+          method: 'POST',
+          credentials: 'omit',
+          headers: {
+            Authorization: `Device ${apitoken}`,
+            Accept: 'application/json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            secret: item.secret,
+            source_type: 'barcode',
+            lists: item.lists,
+            type: item.type || 'entry',
+            force: false,
+            ignore_unpaid: false,
+            nonce: item.nonce,
+            datetime: item.datetime || null,
+            questions_supported: false
+          })
+        }
+      )
       const body = await response.json().catch(() => ({}))
       if (response.ok && (body.status === 'ok' || body.status === 'redeemed')) {
         flushed += 1
@@ -149,52 +156,62 @@ export async function flushPendingRegistrations(index, { url, apitoken, organize
   }
 
   const base = String(url).replace(/\/+$/, '')
+  const jsonHeaders = {
+    Authorization: `Device ${apitoken}`,
+    Accept: 'application/json',
+    'Content-Type': 'application/json'
+  }
   const remaining = []
   let flushed = 0
 
   for (const item of pending) {
+    let workingItem = item
     try {
-      const createResp = await fetch(
-        `${base}/api/v1/organizers/${organizer}/events/${eventSlug}/orders/`,
-        {
-          method: 'POST',
-          credentials: 'omit',
-          headers: {
-            Authorization: `Device ${apitoken}`,
-            Accept: 'application/json',
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(item.payload)
-        }
-      )
-      const created = await createResp.json().catch(() => ({}))
-      if (!createResp.ok) {
-        if (createResp.status >= 500) {
-          remaining.push(item)
+      const existingCode = workingItem.createdCode
+      const orderUrl = existingCode
+        ? `${base}/api/v1/organizers/${organizer}/events/${eventSlug}/orders/${encodeURIComponent(existingCode)}/`
+        : `${base}/api/v1/organizers/${organizer}/events/${eventSlug}/orders/`
+      const orderResp = await fetch(orderUrl, {
+        method: existingCode ? 'GET' : 'POST',
+        credentials: 'omit',
+        headers: existingCode
+          ? { Authorization: `Device ${apitoken}`, Accept: 'application/json' }
+          : jsonHeaders,
+        ...(existingCode ? {} : { body: JSON.stringify(workingItem.payload) })
+      })
+      const order = await orderResp.json().catch(() => ({}))
+      if (!orderResp.ok) {
+        if (orderResp.status >= 500) {
+          remaining.push(workingItem)
         } else {
-          remaining.push({ ...item, lastError: JSON.stringify(created) })
+          remaining.push({ ...workingItem, lastError: JSON.stringify(order) })
         }
         continue
       }
 
-      let paid = created
-      if (created.status !== 'p') {
+      const orderCode = existingCode || order.code
+      if (orderCode && workingItem.createdCode !== orderCode) {
+        workingItem = { ...workingItem, createdCode: orderCode }
+      }
+
+      let paid = order
+      if (order.status !== 'p') {
+        if (!orderCode) {
+          remaining.push({ ...workingItem, lastError: 'missing_order_code' })
+          continue
+        }
         const paidResp = await fetch(
-          `${base}/api/v1/organizers/${organizer}/events/${eventSlug}/orders/${created.code}/mark_paid/`,
+          `${base}/api/v1/organizers/${organizer}/events/${eventSlug}/orders/${encodeURIComponent(orderCode)}/mark_paid/`,
           {
             method: 'POST',
             credentials: 'omit',
-            headers: {
-              Authorization: `Device ${apitoken}`,
-              Accept: 'application/json',
-              'Content-Type': 'application/json'
-            },
+            headers: jsonHeaders,
             body: JSON.stringify({ send_email: false })
           }
         )
         paid = await paidResp.json().catch(() => ({}))
         if (!paidResp.ok || paid.status !== 'p') {
-          remaining.push({ ...item, lastError: 'mark_paid_failed', createdCode: created.code })
+          remaining.push({ ...workingItem, lastError: 'mark_paid_failed' })
           continue
         }
       }
@@ -208,7 +225,7 @@ export async function flushPendingRegistrations(index, { url, apitoken, organize
       }
       flushed += 1
     } catch {
-      remaining.push(item)
+      remaining.push(workingItem)
     }
   }
 

@@ -1,13 +1,14 @@
-import { describe, expect, it } from 'vitest'
-import { createEmptySnapshot } from '@/offline/normalize'
 import { createMemoryIndex } from '@/offline/memoryIndex'
+import { createEmptySnapshot } from '@/offline/normalize'
 import {
   applyLocalCheckin,
   enqueuePendingRedeem,
   enqueuePendingRegistration,
   evaluateLocalRedeem,
+  flushPendingRegistrations,
   MISSING_OFFLINE_DATA_MESSAGE
 } from '@/offline/offlineActions'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 describe('offlineActions', () => {
   function indexWithAttendee() {
@@ -73,5 +74,174 @@ describe('offlineActions', () => {
     })
     expect(index.pendingRegistrations).toHaveLength(1)
     expect(index.pendingRegistrations[0].payload.email).toBe('new@example.test')
+  })
+
+  describe('flushPendingRegistrations', () => {
+    const syncOptions = {
+      url: 'https://eventyay.test/',
+      apitoken: 'dev-token',
+      organizer: 'org',
+      eventSlug: 'evt'
+    }
+
+    function paidOrderResponse(code, secret = 'new-sec') {
+      return {
+        code,
+        status: 'p',
+        positions: [
+          {
+            id: 42,
+            secret,
+            product: 9,
+            attendee_name: 'Grace Hopper',
+            attendee_email: 'grace@example.test',
+            checkins: []
+          }
+        ]
+      }
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    it('reuses createdCode via GET instead of creating a duplicate order after HTTP payment failure', async () => {
+      const index = indexWithAttendee()
+      enqueuePendingRegistration(index, {
+        id: 'pending-http',
+        payload: { email: 'grace@example.test' },
+        createdAt: '2030-01-01T00:00:00Z'
+      })
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ code: 'ORDER1', status: 'n' }), { status: 201 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail: 'unavailable' }), { status: 503 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ code: 'ORDER1', status: 'n' }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(paidOrderResponse('ORDER1')), { status: 200 })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      const first = await flushPendingRegistrations(index, syncOptions)
+      expect(first.flushed).toBe(0)
+      expect(first.remaining).toHaveLength(1)
+      expect(first.remaining[0].createdCode).toBe('ORDER1')
+
+      const second = await flushPendingRegistrations(index, syncOptions)
+      expect(second.flushed).toBe(1)
+      expect(second.remaining).toEqual([])
+      expect(index.positionsBySecret.has('new-sec')).toBe(true)
+
+      const calls = fetchMock.mock.calls.map(([u, opts]) => `${opts.method} ${u}`)
+      expect(calls).toEqual([
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/',
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/ORDER1/mark_paid/',
+        'GET https://eventyay.test/api/v1/organizers/org/events/evt/orders/ORDER1/',
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/ORDER1/mark_paid/'
+      ])
+    })
+
+    it('retains createdCode when mark_paid throws a network error and resumes via GET', async () => {
+      const index = indexWithAttendee()
+      enqueuePendingRegistration(index, {
+        id: 'pending-net',
+        payload: { email: 'grace@example.test' },
+        createdAt: '2030-01-01T00:00:00Z'
+      })
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ code: 'ORDER2', status: 'n' }), { status: 201 })
+        )
+        .mockRejectedValueOnce(new TypeError('network reset'))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ code: 'ORDER2', status: 'n' }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(paidOrderResponse('ORDER2', 'sec-net')), { status: 200 })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      const first = await flushPendingRegistrations(index, syncOptions)
+      expect(first.flushed).toBe(0)
+      expect(first.remaining[0].createdCode).toBe('ORDER2')
+
+      const second = await flushPendingRegistrations(index, syncOptions)
+      expect(second.flushed).toBe(1)
+      expect(second.remaining).toEqual([])
+      expect(index.positionsBySecret.has('sec-net')).toBe(true)
+
+      const calls = fetchMock.mock.calls.map(([u, opts]) => `${opts.method} ${u}`)
+      expect(calls).toEqual([
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/',
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/ORDER2/mark_paid/',
+        'GET https://eventyay.test/api/v1/organizers/org/events/evt/orders/ORDER2/',
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/ORDER2/mark_paid/'
+      ])
+    })
+
+    it('finishes an already-paid known order without calling mark_paid again', async () => {
+      const index = indexWithAttendee()
+      enqueuePendingRegistration(index, {
+        id: 'pending-paid',
+        createdCode: 'ORDER3',
+        payload: { email: 'grace@example.test' },
+        createdAt: '2030-01-01T00:00:00Z'
+      })
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(paidOrderResponse('ORDER3', 'sec-paid')), { status: 200 })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      const result = await flushPendingRegistrations(index, syncOptions)
+      expect(result.flushed).toBe(1)
+      expect(result.remaining).toEqual([])
+      expect(index.positionsBySecret.has('sec-paid')).toBe(true)
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(fetchMock.mock.calls[0][1].method).toBe('GET')
+    })
+
+    it('preserves createdCode and does not call mark_paid when retrieving known order fails', async () => {
+      const index = indexWithAttendee()
+      enqueuePendingRegistration(index, {
+        id: 'pending-get-fail',
+        createdCode: 'ORDER4',
+        payload: { email: 'grace@example.test' },
+        createdAt: '2030-01-01T00:00:00Z'
+      })
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail: 'bad gateway' }), { status: 502 })
+        )
+        .mockRejectedValueOnce(new TypeError('offline'))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const first = await flushPendingRegistrations(index, syncOptions)
+      expect(first.flushed).toBe(0)
+      expect(first.remaining).toHaveLength(1)
+      expect(first.remaining[0].createdCode).toBe('ORDER4')
+
+      const second = await flushPendingRegistrations(index, syncOptions)
+      expect(second.flushed).toBe(0)
+      expect(second.remaining).toHaveLength(1)
+      expect(second.remaining[0].createdCode).toBe('ORDER4')
+
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(fetchMock.mock.calls.every(([, opts]) => opts.method === 'GET')).toBe(true)
+    })
   })
 })
