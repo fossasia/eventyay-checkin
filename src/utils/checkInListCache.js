@@ -38,16 +38,17 @@ export function createCheckInListRequestCoordinator() {
     }
 
     inFlightCacheKey = cacheKey
-    inFlightRequest = Promise.resolve()
+    const currentRequest = Promise.resolve()
       .then(fetcher)
       .finally(() => {
-        if (inFlightCacheKey === cacheKey) {
+        if (inFlightRequest === currentRequest) {
           inFlightRequest = null
           inFlightCacheKey = ''
         }
       })
+    inFlightRequest = currentRequest
 
-    return inFlightRequest
+    return currentRequest
   }
 
   function reset() {
