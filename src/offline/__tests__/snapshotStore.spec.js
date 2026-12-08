@@ -137,6 +137,7 @@ describe('snapshotStore storage fallback', () => {
     })
 
     await expect(loadEncryptedSnapshot('org', 'evt')).resolves.toBeNull()
+    expect(fakeCache.match).toHaveBeenCalledOnce()
   })
 
   it('tolerates invalid cached JSON and invalid localStorage JSON', async () => {
@@ -152,12 +153,26 @@ describe('snapshotStore storage fallback', () => {
     })
 
     await expect(loadEncryptedSnapshot('org', 'evt')).resolves.toBeNull()
+    expect(fakeCache.match).toHaveBeenCalledOnce()
   })
 
-  it('tolerates cache.delete errors in deleteEncryptedSnapshot', async () => {
-    localStorage.setItem('snapshot:org:evt', JSON.stringify({ v: 1 }))
+  it('tolerates cache.delete errors in deleteEncryptedSnapshot and removes cached snapshot when cache works', async () => {
+    localStorage.setItem('snapshot:org:evt', JSON.stringify({ v: 1, iv: 'i', data: 'd' }))
+    const storedInCache = new Map([
+      [
+        'https://offline.eventyay.local/snapshot:org:evt',
+        JSON.stringify({ v: 1, iv: 'i', data: 'd' })
+      ]
+    ])
     const fakeCache = {
-      delete: vi.fn().mockRejectedValue(new Error('cache unavailable'))
+      match: vi.fn(async (req) => {
+        const body = storedInCache.get(req.url)
+        return body ? new Response(body) : undefined
+      }),
+      delete: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('cache unavailable'))
+        .mockImplementationOnce(async (req) => storedInCache.delete(req.url))
     }
     vi.stubGlobal('caches', {
       open: vi.fn().mockResolvedValue(fakeCache),
@@ -165,11 +180,128 @@ describe('snapshotStore storage fallback', () => {
     })
 
     await expect(deleteEncryptedSnapshot('org', 'evt')).resolves.toBeUndefined()
+    expect(fakeCache.delete).toHaveBeenCalledOnce()
     expect(localStorage.getItem('snapshot:org:evt')).toBeNull()
+
+    await expect(deleteEncryptedSnapshot('org', 'evt')).resolves.toBeUndefined()
+    expect(fakeCache.delete).toHaveBeenCalledTimes(2)
     await expect(loadEncryptedSnapshot('org', 'evt')).resolves.toBeNull()
   })
 
   it('returns null when no snapshot has been stored', async () => {
     await expect(loadEncryptedSnapshot('missing-org', 'missing-evt')).resolves.toBeNull()
+  })
+
+  it('keeps session memorySalt stable even if localStorage later exposes a different salt', () => {
+    const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError')
+    })
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError')
+    })
+
+    const sessionSalt = ensureDeviceSalt()
+    getSpy.mockRestore()
+    setSpy.mockRestore()
+    localStorage.setItem('eventyay-offline-salt', 'different-old-salt')
+
+    expect(ensureDeviceSalt()).toBe(sessionSalt)
+  })
+
+  it('serializes overlapping saves and avoids letting an older save remove a newer fallback', async () => {
+    const firstEnvelope = { v: 1, iv: 'iv1', data: 'older' }
+    const secondEnvelope = { v: 1, iv: 'iv2', data: 'newer' }
+    let releaseFirstPut
+    const firstPutStarted = new Promise((res) => {
+      releaseFirstPut = res
+    })
+    let putCount = 0
+    const storedInCache = new Map()
+
+    const fakeCache = {
+      put: vi.fn(async (req, res) => {
+        putCount += 1
+        if (putCount === 1) {
+          await firstPutStarted
+          storedInCache.set(req.url, await res.text())
+          return
+        }
+        throw new Error('transient cache write failure')
+      }),
+      match: vi.fn(async (req) => {
+        const body = storedInCache.get(req.url)
+        return body ? new Response(body) : undefined
+      })
+    }
+    vi.stubGlobal('caches', {
+      open: vi.fn().mockResolvedValue(fakeCache),
+      delete: vi.fn().mockResolvedValue(true)
+    })
+
+    const saveA = saveEncryptedSnapshot('org', 'evt', firstEnvelope)
+    const saveB = saveEncryptedSnapshot('org', 'evt', secondEnvelope)
+    releaseFirstPut()
+    await Promise.all([saveA, saveB])
+
+    clearSnapshotMemory()
+    await expect(loadEncryptedSnapshot('org', 'evt')).resolves.toEqual(secondEnvelope)
+  })
+
+  it('falls back to CacheStorage when localStorage holds a malformed or non-authoritative envelope', async () => {
+    const cachedEnvelope = { v: 1, iv: 'cached-iv', data: 'cached-data' }
+    const legacyEnvelope = { v: 1, iv: 'legacy-iv', data: 'legacy-data' }
+    const storedInCache = new Map([
+      ['https://offline.eventyay.local/snapshot:org:evt', JSON.stringify(cachedEnvelope)]
+    ])
+    const fakeCache = {
+      match: vi.fn(async (req) => {
+        const body = storedInCache.get(req.url)
+        return body ? new Response(body) : undefined
+      })
+    }
+    vi.stubGlobal('caches', {
+      open: vi.fn().mockResolvedValue(fakeCache),
+      delete: vi.fn().mockResolvedValue(true)
+    })
+
+    // Non-authoritative legacy localStorage entry does not shadow newer CacheStorage snapshot.
+    localStorage.setItem('snapshot:org:evt', JSON.stringify(legacyEnvelope))
+    await expect(loadEncryptedSnapshot('org', 'evt')).resolves.toEqual(cachedEnvelope)
+
+    // Unusable authoritative fallback ({}) also falls through to CacheStorage.
+    clearSnapshotMemory()
+    localStorage.setItem('snapshot:org:evt', JSON.stringify({}))
+    localStorage.setItem('fallback:snapshot:org:evt', '1')
+    await expect(loadEncryptedSnapshot('org', 'evt')).resolves.toEqual(cachedEnvelope)
+  })
+
+  it('prevents a pending save from resurrecting a deleted snapshot', async () => {
+    let rejectPut
+    let markPutStarted
+    const putStarted = new Promise((res) => {
+      markPutStarted = res
+    })
+    const fakeCache = {
+      put: vi.fn(() => {
+        markPutStarted()
+        return new Promise((_, rej) => {
+          rejectPut = rej
+        })
+      }),
+      delete: vi.fn().mockResolvedValue(true)
+    }
+    vi.stubGlobal('caches', {
+      open: vi.fn().mockResolvedValue(fakeCache),
+      delete: vi.fn().mockResolvedValue(true)
+    })
+
+    const saveOp = saveEncryptedSnapshot('org', 'evt', { v: 1, iv: 'iv', data: 'cipher' })
+    await putStarted
+    const deleteOp = deleteEncryptedSnapshot('org', 'evt')
+    rejectPut(new Error('cache write failed'))
+    await Promise.all([saveOp, deleteOp])
+
+    expect(localStorage.getItem('snapshot:org:evt')).toBeNull()
+    await expect(loadEncryptedSnapshot('org', 'evt')).resolves.toBeNull()
   })
 })
