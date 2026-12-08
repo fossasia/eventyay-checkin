@@ -243,5 +243,73 @@ describe('offlineActions', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2)
       expect(fetchMock.mock.calls.every(([, opts]) => opts.method === 'GET')).toBe(true)
     })
+
+    it('clears stale createdCode on 404 so a later flush can recreate the missing order', async () => {
+      const index = indexWithAttendee()
+      enqueuePendingRegistration(index, {
+        id: 'pending-missing',
+        createdCode: 'GONE1',
+        payload: { email: 'grace@example.test' },
+        createdAt: '2030-01-01T00:00:00Z'
+      })
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ code: 'NEW1', status: 'n' }), { status: 201 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(paidOrderResponse('NEW1', 'sec-recreated')), { status: 200 })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      const first = await flushPendingRegistrations(index, syncOptions)
+      expect(first.flushed).toBe(0)
+      expect(first.remaining).toHaveLength(1)
+      expect(first.remaining[0].createdCode).toBeUndefined()
+
+      const second = await flushPendingRegistrations(index, syncOptions)
+      expect(second.flushed).toBe(1)
+      expect(second.remaining).toEqual([])
+      expect(index.positionsBySecret.has('sec-recreated')).toBe(true)
+
+      const calls = fetchMock.mock.calls.map(([u, opts]) => `${opts.method} ${u}`)
+      expect(calls).toEqual([
+        'GET https://eventyay.test/api/v1/organizers/org/events/evt/orders/GONE1/',
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/',
+        'POST https://eventyay.test/api/v1/organizers/org/events/evt/orders/NEW1/mark_paid/'
+      ])
+    })
+
+    it('stops retrying and records terminal failure when known order was canceled', async () => {
+      const index = indexWithAttendee()
+      enqueuePendingRegistration(index, {
+        id: 'pending-canceled',
+        createdCode: 'CANC1',
+        payload: { email: 'grace@example.test' },
+        createdAt: '2030-01-01T00:00:00Z'
+      })
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ code: 'CANC1', status: 'c', positions: [] }), {
+            status: 200
+          })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      const result = await flushPendingRegistrations(index, syncOptions)
+      expect(result.flushed).toBe(0)
+      expect(result.remaining).toEqual([])
+      expect(result.failed).toHaveLength(1)
+      expect(result.failed[0].createdCode).toBe('CANC1')
+      expect(result.failed[0].lastError).toBe('order_c')
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(fetchMock.mock.calls[0][1].method).toBe('GET')
+    })
   })
 })

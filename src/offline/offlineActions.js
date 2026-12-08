@@ -162,6 +162,7 @@ export async function flushPendingRegistrations(index, { url, apitoken, organize
     'Content-Type': 'application/json'
   }
   const remaining = []
+  const failed = []
   let flushed = 0
 
   for (const item of pending) {
@@ -183,6 +184,10 @@ export async function flushPendingRegistrations(index, { url, apitoken, organize
       if (!orderResp.ok) {
         if (orderResp.status >= 500) {
           remaining.push(workingItem)
+        } else if (existingCode && orderResp.status === 404) {
+          const nextItem = { ...workingItem, lastError: JSON.stringify(order) }
+          delete nextItem.createdCode
+          remaining.push(nextItem)
         } else {
           remaining.push({ ...workingItem, lastError: JSON.stringify(order) })
         }
@@ -192,6 +197,11 @@ export async function flushPendingRegistrations(index, { url, apitoken, organize
       const orderCode = existingCode || order.code
       if (orderCode && workingItem.createdCode !== orderCode) {
         workingItem = { ...workingItem, createdCode: orderCode }
+      }
+
+      if (order.status === 'c' || order.status === 'e') {
+        failed.push({ ...workingItem, lastError: `order_${order.status}` })
+        continue
       }
 
       let paid = order
@@ -230,5 +240,5 @@ export async function flushPendingRegistrations(index, { url, apitoken, organize
   }
 
   index.pendingRegistrations = remaining
-  return { flushed, remaining }
+  return { flushed, remaining, failed }
 }
