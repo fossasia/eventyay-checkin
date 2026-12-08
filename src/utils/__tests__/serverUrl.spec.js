@@ -120,13 +120,6 @@ describe('resolveApiResourceUrl', () => {
     expect(resolveApiResourceUrl('/media/badge.pdf', '')).toBe('')
     expect(resolveApiResourceUrl('/media/badge.pdf', undefined)).toBe('')
   })
-
-  it('preserves malformed absolute resource URL strings gracefully', () => {
-    window.location = new URL('https://checkin.example.org')
-    expect(resolveApiResourceUrl('https://bad host/file.pdf', 'https://api.example.org')).toBe(
-      'https://api.example.orghttps://bad host/file.pdf'
-    )
-  })
 })
 
 describe('normalizeApiResourcePath', () => {

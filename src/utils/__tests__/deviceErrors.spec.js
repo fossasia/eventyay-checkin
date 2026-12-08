@@ -21,7 +21,9 @@ describe('getDeviceErrorStatus and getDeviceErrorDetail', () => {
     expect(getDeviceErrorStatus({ status: 401 })).toBe(401)
     expect(getDeviceErrorStatus({})).toBe(0)
 
-    expect(getDeviceErrorDetail(new DeviceProfileDeniedError())).toBe(DEVICE_PROFILE_DENIED_MESSAGE)
+    expect(getDeviceErrorDetail(new DeviceProfileDeniedError('Custom denial reason'))).toBe(
+      DEVICE_PROFILE_DENIED_MESSAGE
+    )
     expect(getDeviceErrorDetail({ body: 'Plain text error' })).toBe('Plain text error')
     expect(getDeviceErrorDetail({ response: { data: { message: 'Nested message' } } })).toBe(
       'Nested message'
@@ -82,11 +84,17 @@ describe('isDeviceAuthFailure', () => {
     ).toBe(true)
   })
 
-  it('does not treat profile denial or exhibitor API errors as device auth failures', () => {
+  it('does not treat profile denial, uninitialized 403, or exhibitor API errors as device auth failures', () => {
     expect(
       isDeviceAuthFailure({
         status: 403,
         body: { detail: 'Request denied by device security profile.' }
+      })
+    ).toBe(false)
+    expect(
+      isDeviceAuthFailure({
+        status: 403,
+        body: { detail: 'This device has not been initialized.' }
       })
     ).toBe(false)
     expect(
