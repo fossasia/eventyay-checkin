@@ -44,4 +44,47 @@ describe('createCheckInListRequestCoordinator', () => {
     expect(await first).toBe('lists')
     expect(await second).toBe('lists')
   })
+  it('does not let an older request clear a newer in-flight request after reset', async () => {
+    const coordinator = createCheckInListRequestCoordinator()
+    const cacheKey = 'acme:conf2026'
+
+    let resolveFirst
+    const firstFetcher = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+
+    const first = coordinator.run(cacheKey, firstFetcher)
+    await Promise.resolve()
+
+    coordinator.reset()
+
+    let resolveSecond
+    const secondFetcher = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve
+        })
+    )
+
+    const second = coordinator.run(cacheKey, secondFetcher)
+    await Promise.resolve()
+
+    resolveFirst('old lists')
+    await first
+
+    const duplicateFetcher = vi.fn(async () => 'unexpected duplicate')
+    const third = coordinator.run(cacheKey, duplicateFetcher)
+
+    await Promise.resolve()
+
+    resolveSecond('new lists')
+
+    const results = await Promise.all([second, third])
+
+    expect(duplicateFetcher).not.toHaveBeenCalled()
+    expect(results).toEqual(['new lists', 'new lists'])
+  })
 })
