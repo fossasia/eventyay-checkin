@@ -153,7 +153,14 @@ export function mergeLayoutsIntoSnapshot(snapshot, layouts) {
       continue
     }
     const existing = snapshot.layouts[String(normalized.id)]
-    if (existing?.backgroundPdf && !normalized.backgroundPdf) {
+    // Keep cached background bytes only while the background URL is unchanged.
+    // If the URL changed or was removed, the bytes are stale and must be re-fetched.
+    if (
+      existing?.backgroundPdf &&
+      !normalized.backgroundPdf &&
+      normalized.background &&
+      existing.background === normalized.background
+    ) {
       normalized.backgroundPdf = existing.backgroundPdf
     }
     snapshot.layouts[String(normalized.id)] = normalized

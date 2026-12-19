@@ -104,7 +104,7 @@ describe('normalize + memory index', () => {
     expect(roundTrip.positionsBySecret.get('sec-1').attendeeName).toBe('Ada Lovelace')
   })
 
-  it('keeps previously synced badge background PDFs when layouts refresh', () => {
+  it('keeps previously synced badge background PDFs when the background URL is unchanged', () => {
     const snapshot = createEmptySnapshot('org', 'evt')
     mergeLayoutsIntoSnapshot(snapshot, [
       {
@@ -112,6 +112,7 @@ describe('normalize + memory index', () => {
         name: 'Default',
         default: true,
         layout: '[]',
+        background: '/media/pub/bg.pdf',
         backgroundPdf: 'JVBERi0x'
       }
     ])
@@ -126,6 +127,38 @@ describe('normalize + memory index', () => {
     ])
     expect(snapshot.layouts['7'].backgroundPdf).toBe('JVBERi0x')
     expect(snapshot.layouts['7'].background).toBe('/media/pub/bg.pdf')
+  })
+
+  it('drops cached background PDF bytes when the background URL changes', () => {
+    const snapshot = createEmptySnapshot('org', 'evt')
+    mergeLayoutsIntoSnapshot(snapshot, [
+      { id: 7, name: 'Default', layout: '[]', background: '/old.pdf', backgroundPdf: 'T0xEX0JZVEVT' }
+    ])
+    mergeLayoutsIntoSnapshot(snapshot, [
+      { id: 7, name: 'Default', layout: '[]', background: '/new.pdf' }
+    ])
+    expect(snapshot.layouts['7'].background).toBe('/new.pdf')
+    expect(snapshot.layouts['7'].backgroundPdf).toBeNull()
+  })
+
+  it('drops cached background PDF bytes when the background is removed', () => {
+    const snapshot = createEmptySnapshot('org', 'evt')
+    mergeLayoutsIntoSnapshot(snapshot, [
+      { id: 7, name: 'Default', layout: '[]', background: '/old.pdf', backgroundPdf: 'T0xEX0JZVEVT' }
+    ])
+    mergeLayoutsIntoSnapshot(snapshot, [{ id: 7, name: 'Default', layout: '[]' }])
+    expect(snapshot.layouts['7'].backgroundPdf).toBeNull()
+  })
+
+  it('uses freshly supplied background PDF bytes over cached ones', () => {
+    const snapshot = createEmptySnapshot('org', 'evt')
+    mergeLayoutsIntoSnapshot(snapshot, [
+      { id: 7, name: 'Default', layout: '[]', background: '/old.pdf', backgroundPdf: 'T0xEX0JZVEVT' }
+    ])
+    mergeLayoutsIntoSnapshot(snapshot, [
+      { id: 7, name: 'Default', layout: '[]', background: '/new.pdf', backgroundPdf: 'TkVXX0JZVEVT' }
+    ])
+    expect(snapshot.layouts['7'].backgroundPdf).toBe('TkVXX0JZVEVT')
   })
 })
 
