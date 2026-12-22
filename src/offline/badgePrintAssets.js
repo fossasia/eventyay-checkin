@@ -37,19 +37,33 @@ function joinUrl(baseUrl, path) {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`
 }
 
+// A stalled request must not block the offline sync forever.
+const ASSET_FETCH_TIMEOUT_MS = 30000
+
+function isServerOrigin(baseUrl, url) {
+  try {
+    return new URL(url).origin === new URL(resolveServerUrl(baseUrl)).origin
+  } catch {
+    return false
+  }
+}
+
 async function fetchAssetBytes(baseUrl, apitoken, pathOrUrl) {
   const raw = String(pathOrUrl || '').trim()
   if (!raw) {
     return null
   }
   const url = /^https?:\/\//i.test(raw) ? raw : joinUrl(baseUrl, raw)
+  const headers = { Accept: 'application/pdf, image/*, font/ttf, application/octet-stream, */*' }
+  // Layouts can carry an absolute background URL on another host: never send the device token there.
+  if (isServerOrigin(baseUrl, url)) {
+    headers.Authorization = `Device ${apitoken}`
+  }
   try {
     const response = await fetch(url, {
       credentials: 'omit',
-      headers: {
-        Authorization: `Device ${apitoken}`,
-        Accept: 'application/pdf, image/*, font/ttf, application/octet-stream, */*'
-      }
+      headers,
+      signal: AbortSignal.timeout(ASSET_FETCH_TIMEOUT_MS)
     })
     if (!response.ok) {
       return null
