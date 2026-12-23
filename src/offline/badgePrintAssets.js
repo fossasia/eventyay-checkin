@@ -1,4 +1,4 @@
-import { resolveServerUrl } from '@/utils/serverUrl'
+import { normalizeServerUrl, resolveServerUrl } from '@/utils/serverUrl'
 
 export const PRINT_ASSET_PATHS = {
   regular: '/static/fonts/OpenSans-Regular.ttf',
@@ -40,9 +40,13 @@ function joinUrl(baseUrl, path) {
 // A stalled request must not block the offline sync forever.
 const ASSET_FETCH_TIMEOUT_MS = 30000
 
+// resolveServerUrl can rewrite the configured server to the page origin, so accept both.
 function isServerOrigin(baseUrl, url) {
   try {
-    return new URL(url).origin === new URL(resolveServerUrl(baseUrl)).origin
+    const { origin } = new URL(url)
+    return [normalizeServerUrl(baseUrl), resolveServerUrl(baseUrl)].some(
+      (serverUrl) => new URL(serverUrl).origin === origin
+    )
   } catch {
     return false
   }
@@ -59,11 +63,14 @@ async function fetchAssetBytes(baseUrl, apitoken, pathOrUrl) {
   if (isServerOrigin(baseUrl, url)) {
     headers.Authorization = `Device ${apitoken}`
   }
+  // Not AbortSignal.timeout(): it is missing in some browsers this app still builds for.
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ASSET_FETCH_TIMEOUT_MS)
   try {
     const response = await fetch(url, {
       credentials: 'omit',
       headers,
-      signal: AbortSignal.timeout(ASSET_FETCH_TIMEOUT_MS)
+      signal: controller.signal
     })
     if (!response.ok) {
       return null
@@ -75,6 +82,8 @@ async function fetchAssetBytes(baseUrl, apitoken, pathOrUrl) {
     return new Uint8Array(buffer)
   } catch {
     return null
+  } finally {
+    clearTimeout(timer)
   }
 }
 
