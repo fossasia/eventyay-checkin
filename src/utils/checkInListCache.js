@@ -32,16 +32,18 @@ export function shouldRetryCheckInWithFreshLists(error) {
 export function createCheckInListRequestCoordinator() {
   let inFlightRequest = null
   let inFlightCacheKey = ''
+  let activeRequestId = 0
 
   async function run(cacheKey, fetcher) {
     if (inFlightRequest && inFlightCacheKey === cacheKey) {
       return inFlightRequest
     }
 
+    const requestId = ++activeRequestId
     inFlightCacheKey = cacheKey
 
     const request = Promise.resolve()
-      .then(fetcher)
+      .then(() => fetcher(() => activeRequestId === requestId))
       .finally(() => {
         if (inFlightRequest === request) {
           inFlightRequest = null
@@ -55,6 +57,7 @@ export function createCheckInListRequestCoordinator() {
   }
 
   function reset() {
+    activeRequestId++
     inFlightRequest = null
     inFlightCacheKey = ''
   }

@@ -92,7 +92,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
     const eventSlug = eventSlugOverride || processApi.eventSlug
     const limitCheckInLists = processApi.limitCheckInLists
 
-    return checkInListRequestCoordinator.run(cacheKey, async () => {
+    return checkInListRequestCoordinator.run(cacheKey, async (isCurrent) => {
       const api = createAuthorizedDeviceApi(url, apitoken)
       const response = await api.get(
         `/api/v1/organizers/${organizer}/events/${eventSlug}/checkinlists/`
@@ -103,21 +103,23 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
       // When the device is restricted to specific check-in lists, filter to only those
       if (limitCheckInLists && limitCheckInLists.length > 0) {
         const allowedIds = new Set(limitCheckInLists.map(Number))
-        lists = lists.filter((l) => allowedIds.has(Number(l.id)))
+        lists = lists.filter((list) => allowedIds.has(Number(list.id)))
       }
 
-      // Store the full list objects for the UI picker
-      availableCheckInLists.value = lists
-
       const listIds = lists.map((list) => list.id.toString())
-      checkInListCache.value = createCheckInListCache(cacheKey, listIds)
+
+      // Only the current request can update the stored data
+      if (isCurrent()) {
+        availableCheckInLists.value = lists
+        checkInListCache.value = createCheckInListCache(cacheKey, listIds)
+      }
 
       return listIds
     })
   }
 
   async function getCheckInLists({ force = false, eventSlug: eventSlugOverride = null } = {}) {
-    const { processApi, cacheKey, isReady } = getEventListContext()
+    const { processApi, cacheKey } = getEventListContext()
     const fetchSlug = eventSlugOverride || processApi.eventSlug
 
     if (!processApi.organizer || !processApi.apitoken || !processApi.url || !fetchSlug) {

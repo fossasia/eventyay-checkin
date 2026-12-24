@@ -87,4 +87,49 @@ describe('createCheckInListRequestCoordinator', () => {
     expect(duplicateFetcher).not.toHaveBeenCalled()
     expect(results).toEqual(['new lists', 'new lists'])
   })
+
+  it('marks stale requests as not current after reset', async () => {
+    const coordinator = createCheckInListRequestCoordinator()
+    let firstIsCurrent
+    let secondIsCurrent
+
+    const first = coordinator.run('acme:conf2026', async (isCurrent) => {
+      firstIsCurrent = isCurrent
+      return 'old lists'
+    })
+
+    await first
+
+    coordinator.reset()
+
+    const second = coordinator.run('acme:conf2026', async (isCurrent) => {
+      secondIsCurrent = isCurrent
+      return 'new lists'
+    })
+
+    await second
+
+    expect(firstIsCurrent()).toBe(false)
+    expect(secondIsCurrent()).toBe(true)
+  })
+
+  it('marks an older request as stale when a different cache key starts', async () => {
+    const coordinator = createCheckInListRequestCoordinator()
+    let firstIsCurrent
+    let secondIsCurrent
+
+    await coordinator.run('acme:event1', async (isCurrent) => {
+      firstIsCurrent = isCurrent
+      return 'event 1'
+    })
+
+    await coordinator.run('acme:event2', async (isCurrent) => {
+      secondIsCurrent = isCurrent
+      return 'event 2'
+    })
+
+    expect(firstIsCurrent()).toBe(false)
+    expect(secondIsCurrent()).toBe(true)
+  })
+
 })
