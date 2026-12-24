@@ -44,4 +44,92 @@ describe('createCheckInListRequestCoordinator', () => {
     expect(await first).toBe('lists')
     expect(await second).toBe('lists')
   })
+  it('does not let an older request clear a newer in-flight request after reset', async () => {
+    const coordinator = createCheckInListRequestCoordinator()
+    const cacheKey = 'acme:conf2026'
+
+    let resolveFirst
+    const firstFetcher = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+
+    const first = coordinator.run(cacheKey, firstFetcher)
+    await Promise.resolve()
+
+    coordinator.reset()
+
+    let resolveSecond
+    const secondFetcher = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve
+        })
+    )
+
+    const second = coordinator.run(cacheKey, secondFetcher)
+    await Promise.resolve()
+
+    resolveFirst('old lists')
+    await first
+
+    const duplicateFetcher = vi.fn(async () => 'unexpected duplicate')
+    const third = coordinator.run(cacheKey, duplicateFetcher)
+
+    await Promise.resolve()
+
+    resolveSecond('new lists')
+
+    const results = await Promise.all([second, third])
+
+    expect(duplicateFetcher).not.toHaveBeenCalled()
+    expect(results).toEqual(['new lists', 'new lists'])
+  })
+
+  it('marks stale requests as not current after reset', async () => {
+    const coordinator = createCheckInListRequestCoordinator()
+    let firstIsCurrent
+    let secondIsCurrent
+
+    const first = coordinator.run('acme:conf2026', async (isCurrent) => {
+      firstIsCurrent = isCurrent
+      return 'old lists'
+    })
+
+    await first
+
+    coordinator.reset()
+
+    const second = coordinator.run('acme:conf2026', async (isCurrent) => {
+      secondIsCurrent = isCurrent
+      return 'new lists'
+    })
+
+    await second
+
+    expect(firstIsCurrent()).toBe(false)
+    expect(secondIsCurrent()).toBe(true)
+  })
+
+  it('marks an older request as stale when a different cache key starts', async () => {
+    const coordinator = createCheckInListRequestCoordinator()
+    let firstIsCurrent
+    let secondIsCurrent
+
+    await coordinator.run('acme:event1', async (isCurrent) => {
+      firstIsCurrent = isCurrent
+      return 'event 1'
+    })
+
+    await coordinator.run('acme:event2', async (isCurrent) => {
+      secondIsCurrent = isCurrent
+      return 'event 2'
+    })
+
+    expect(firstIsCurrent()).toBe(false)
+    expect(secondIsCurrent()).toBe(true)
+  })
+
 })

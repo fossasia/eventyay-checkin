@@ -1,3 +1,4 @@
+
 export function buildCheckInListCacheKey(organizer, eventSlug) {
   return `${organizer}:${eventSlug}`
 }
@@ -31,26 +32,32 @@ export function shouldRetryCheckInWithFreshLists(error) {
 export function createCheckInListRequestCoordinator() {
   let inFlightRequest = null
   let inFlightCacheKey = ''
+  let activeRequestId = 0
 
   async function run(cacheKey, fetcher) {
     if (inFlightRequest && inFlightCacheKey === cacheKey) {
       return inFlightRequest
     }
 
+    const requestId = ++activeRequestId
     inFlightCacheKey = cacheKey
-    inFlightRequest = Promise.resolve()
-      .then(fetcher)
+
+    const request = Promise.resolve()
+      .then(() => fetcher(() => activeRequestId === requestId))
       .finally(() => {
-        if (inFlightCacheKey === cacheKey) {
+        if (inFlightRequest === request) {
           inFlightRequest = null
           inFlightCacheKey = ''
         }
       })
 
-    return inFlightRequest
+    inFlightRequest = request
+
+    return request
   }
 
   function reset() {
+    activeRequestId++
     inFlightRequest = null
     inFlightCacheKey = ''
   }
