@@ -4,7 +4,13 @@ export function buildCheckInListCacheKey(organizer, eventSlug) {
 }
 
 export function isCheckInListCacheEntryValid(cache, cacheKey) {
-  return cache.key === cacheKey && cache.listIds.length > 0 && cache.fetchedAt > 0
+  return Boolean(
+    cache &&
+    cache.key === cacheKey &&
+    Array.isArray(cache.listIds) &&
+    cache.listIds.length > 0 &&
+    cache.fetchedAt > 0
+  )
 }
 
 export function createEmptyCheckInListCache() {
@@ -30,36 +36,47 @@ export function shouldRetryCheckInWithFreshLists(error) {
 }
 
 export function createCheckInListRequestCoordinator() {
-  let inFlightRequest = null
-  let inFlightCacheKey = ''
-  let activeRequestId = 0
+  const inFlightRequests = new Map()
+  const requestIds = new Map()
+  let generation = 0
 
   async function run(cacheKey, fetcher) {
-    if (inFlightRequest && inFlightCacheKey === cacheKey) {
-      return inFlightRequest
+    if (inFlightRequests.has(cacheKey)) {
+      return inFlightRequests.get(cacheKey)
     }
 
-    const requestId = ++activeRequestId
-    inFlightCacheKey = cacheKey
+    const requestId = (requestIds.get(cacheKey) || 0) + 1
+    const requestGeneration = generation
+
+    requestIds.set(cacheKey, requestId)
+
+    const isCurrent = () =>
+      generation === requestGeneration &&
+      requestIds.get(cacheKey) === requestId
 
     const request = Promise.resolve()
-      .then(() => fetcher(() => activeRequestId === requestId))
+      .then(() => fetcher(isCurrent))
       .finally(() => {
-        if (inFlightRequest === request) {
-          inFlightRequest = null
-          inFlightCacheKey = ''
+        if (inFlightRequests.get(cacheKey) === request) {
+          inFlightRequests.delete(cacheKey)
         }
       })
 
-    inFlightRequest = request
+    inFlightRequests.set(cacheKey, request)
 
     return request
   }
 
-  function reset() {
-    activeRequestId++
-    inFlightRequest = null
-    inFlightCacheKey = ''
+  function reset(cacheKey = null) {
+    if (cacheKey !== null) {
+      requestIds.set(cacheKey, (requestIds.get(cacheKey) || 0) + 1)
+      inFlightRequests.delete(cacheKey)
+      return
+    }
+
+    generation++
+    inFlightRequests.clear()
+    requestIds.clear()
   }
 
   return { run, reset }

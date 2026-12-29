@@ -84,11 +84,11 @@ async function loadListsForDraftEvent() {
 
   loadingLists.value = true
   try {
-    await processEventyayCheckInStore.getCheckInLists({
+    const lists = await processEventyayCheckInStore.getCheckInLists({
       force: true,
-      eventSlug: draftEventSlug.value
+      eventSlug: draftEventSlug.value,
+      returnObjects: true
     })
-    const lists = availableCheckInLists.value
     const currentId = draftCheckInListId.value
     const stillValid = lists.some((list) => String(list.id) === String(currentId))
     if (!stillValid) {

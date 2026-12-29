@@ -113,7 +113,7 @@ describe('createCheckInListRequestCoordinator', () => {
     expect(secondIsCurrent()).toBe(true)
   })
 
-  it('marks an older request as stale when a different cache key starts', async () => {
+  it('keeps requests for different cache keys independent', async () => {
     const coordinator = createCheckInListRequestCoordinator()
     let firstIsCurrent
     let secondIsCurrent
@@ -128,7 +128,7 @@ describe('createCheckInListRequestCoordinator', () => {
       return 'event 2'
     })
 
-    expect(firstIsCurrent()).toBe(false)
+    expect(firstIsCurrent()).toBe(true)
     expect(secondIsCurrent()).toBe(true)
   })
 
