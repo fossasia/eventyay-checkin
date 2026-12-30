@@ -195,14 +195,18 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
     await prefetchCheckInLists()
   }
 
-  function $reset() {
-    invalidateCheckInListCache()
+  function resetCheckInResult() {
     message.value = null
     showSuccess.value = false
     showError.value = false
     badgeUrl.value = ''
     badgeAssignedLayoutId.value = null
     isGeneratingBadge.value = false
+  }
+
+  function $reset() {
+    invalidateCheckInListCache()
+    resetCheckInResult()
   }
 
   function isAutoPrintEnabled() {
@@ -1379,6 +1383,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
     reloadCheckInListsForCurrentEvent,
     refreshCheckInListsInBackground,
     invalidateCheckInListCache,
+    resetCheckInResult,
     $reset
   }
 })

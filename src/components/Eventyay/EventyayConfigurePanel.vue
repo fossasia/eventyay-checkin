@@ -30,7 +30,6 @@ const showPinSetup = ref(false)
 
 const { selectedRole, limitCheckInLists, gateName, deviceName } = storeToRefs(processApi)
 const { events } = storeToRefs(eventStore)
-const { availableCheckInLists } = storeToRefs(processEventyayCheckInStore)
 const { autoPrintEnabled } = storeToRefs(checkinSettings)
 const { isEnabled: isPinLockEnabled, isLocked: isStationLocked } = storeToRefs(stationLock)
 
