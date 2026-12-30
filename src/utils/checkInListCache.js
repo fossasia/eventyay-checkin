@@ -1,9 +1,16 @@
+
 export function buildCheckInListCacheKey(organizer, eventSlug) {
   return `${organizer}:${eventSlug}`
 }
 
 export function isCheckInListCacheEntryValid(cache, cacheKey) {
-  return cache.key === cacheKey && cache.listIds.length > 0 && cache.fetchedAt > 0
+  return Boolean(
+    cache &&
+    cache.key === cacheKey &&
+    Array.isArray(cache.listIds) &&
+    cache.listIds.length > 0 &&
+    cache.fetchedAt > 0
+  )
 }
 
 export function createEmptyCheckInListCache() {
@@ -29,30 +36,47 @@ export function shouldRetryCheckInWithFreshLists(error) {
 }
 
 export function createCheckInListRequestCoordinator() {
-  let inFlightRequest = null
-  let inFlightCacheKey = ''
+  const inFlightRequests = new Map()
+  const requestIds = new Map()
+  let generation = 0
 
   async function run(cacheKey, fetcher) {
-    if (inFlightRequest && inFlightCacheKey === cacheKey) {
-      return inFlightRequest
+    if (inFlightRequests.has(cacheKey)) {
+      return inFlightRequests.get(cacheKey)
     }
 
-    inFlightCacheKey = cacheKey
-    inFlightRequest = Promise.resolve()
-      .then(fetcher)
+    const requestId = (requestIds.get(cacheKey) || 0) + 1
+    const requestGeneration = generation
+
+    requestIds.set(cacheKey, requestId)
+
+    const isCurrent = () =>
+      generation === requestGeneration &&
+      requestIds.get(cacheKey) === requestId
+
+    const request = Promise.resolve()
+      .then(() => fetcher(isCurrent))
       .finally(() => {
-        if (inFlightCacheKey === cacheKey) {
-          inFlightRequest = null
-          inFlightCacheKey = ''
+        if (inFlightRequests.get(cacheKey) === request) {
+          inFlightRequests.delete(cacheKey)
         }
       })
 
-    return inFlightRequest
+    inFlightRequests.set(cacheKey, request)
+
+    return request
   }
 
-  function reset() {
-    inFlightRequest = null
-    inFlightCacheKey = ''
+  function reset(cacheKey = null) {
+    if (cacheKey !== null) {
+      requestIds.set(cacheKey, (requestIds.get(cacheKey) || 0) + 1)
+      inFlightRequests.delete(cacheKey)
+      return
+    }
+
+    generation++
+    inFlightRequests.clear()
+    requestIds.clear()
   }
 
   return { run, reset }

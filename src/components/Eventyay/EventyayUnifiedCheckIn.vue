@@ -350,7 +350,7 @@ const toggleAutoPrintCustomizeOnce = () => {
 
 const closePopup = () => {
   isEditDialogOpen.value = false
-  processEventyayCheckInStore.$reset()
+  processEventyayCheckInStore.resetCheckInResult()
 }
 
 const printBadgeDirect = async () => {
