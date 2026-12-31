@@ -30,7 +30,7 @@ const showPinSetup = ref(false)
 
 const { selectedRole, limitCheckInLists, gateName, deviceName } = storeToRefs(processApi)
 const { events } = storeToRefs(eventStore)
-const { availableCheckInLists } = storeToRefs(processEventyayCheckInStore)
+
 const { autoPrintEnabled } = storeToRefs(checkinSettings)
 const { isEnabled: isPinLockEnabled, isLocked: isStationLocked } = storeToRefs(stationLock)
 
@@ -40,11 +40,11 @@ const unlockError = ref('')
 const unlocking = ref(false)
 
 const draftEventSlug = ref('')
-const draftCheckInListId = ref(null)
 const draftCheckInLists = ref([])
+const draftListRequestId = ref(0)
+const draftCheckInListId = ref(null)
 const draftAutoPrint = ref(true)
 const loadingLists = ref(false)
-const draftListRequestId = ref(0)
 const saving = ref(false)
 const errorMessage = ref('')
 
@@ -91,17 +91,14 @@ async function loadListsForDraftEvent() {
 
   loadingLists.value = true
   try {
-    await processEventyayCheckInStore.getCheckInLists({
-      force: true,
+    const lists = await processEventyayCheckInStore.getCheckInListDetails({
       eventSlug: requestedSlug
     })
 
     if (requestId !== draftListRequestId.value) return
     if (requestedSlug !== draftEventSlug.value) return
 
-    const lists = availableCheckInLists.value
     draftCheckInLists.value = lists
-
     const currentId = draftCheckInListId.value
     const stillValid = lists.some((list) => String(list.id) === String(currentId))
     if (!stillValid) {

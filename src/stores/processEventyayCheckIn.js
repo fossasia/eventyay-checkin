@@ -157,6 +157,33 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
       console.error('Failed to prefetch check-in lists:', error)
     }
   }
+  async function getCheckInListDetails({ eventSlug } = {}) {
+    const { processApi, organizer, apitoken, url, limitCheckInLists } =
+      getEventListContext()
+
+    if (!organizer || !apitoken || !url || !eventSlug) {
+      return []
+    }
+
+    try {
+      const api = createAuthorizedDeviceApi(url, apitoken)
+      const response = await api.get(
+        `/api/v1/organizers/${organizer}/events/${eventSlug}/checkinlists/`
+      )
+
+      let lists = Array.isArray(response) ? response : (response?.results || [])
+
+      if (limitCheckInLists && limitCheckInLists.length > 0) {
+        const allowedIds = new Set(limitCheckInLists.map(Number))
+        lists = lists.filter((list) => allowedIds.has(Number(list.id)))
+      }
+
+      return lists
+    } catch (error) {
+      handleDeviceApiError(error, processApi)
+      throw error
+    }
+  }
 
   async function reloadCheckInListsForCurrentEvent() {
     invalidateCheckInListCache()
@@ -1343,6 +1370,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
     buildAttendeeMessage,
     prefetchCheckInLists,
     getCheckInLists,
+    getCheckInListDetails,
     reloadCheckInListsForCurrentEvent,
     refreshCheckInListsInBackground,
     invalidateCheckInListCache,
