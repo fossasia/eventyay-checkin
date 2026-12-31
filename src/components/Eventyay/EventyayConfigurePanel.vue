@@ -41,8 +41,10 @@ const unlocking = ref(false)
 
 const draftEventSlug = ref('')
 const draftCheckInListId = ref(null)
+const draftCheckInLists = ref([])
 const draftAutoPrint = ref(true)
 const loadingLists = ref(false)
+const draftListRequestId = ref(0)
 const saving = ref(false)
 const errorMessage = ref('')
 
@@ -77,8 +79,13 @@ function resetUnlockState() {
 }
 
 async function loadListsForDraftEvent() {
-  if (!draftEventSlug.value) {
+  const requestId = ++draftListRequestId.value
+  const requestedSlug = draftEventSlug.value
+
+  if (!requestedSlug) {
+    draftCheckInLists.value = []
     draftCheckInListId.value = null
+    loadingLists.value = false
     return
   }
 
@@ -86,19 +93,31 @@ async function loadListsForDraftEvent() {
   try {
     await processEventyayCheckInStore.getCheckInLists({
       force: true,
-      eventSlug: draftEventSlug.value
+      eventSlug: requestedSlug
     })
+
+    if (requestId !== draftListRequestId.value) return
+    if (requestedSlug !== draftEventSlug.value) return
+
     const lists = availableCheckInLists.value
+    draftCheckInLists.value = lists
+
     const currentId = draftCheckInListId.value
     const stillValid = lists.some((list) => String(list.id) === String(currentId))
     if (!stillValid) {
       draftCheckInListId.value = lists.length === 1 ? lists[0].id : null
     }
   } catch (error) {
+    if (requestId !== draftListRequestId.value) return
+
     console.error('Failed to load check-in lists:', error)
+    draftCheckInLists.value = []
+    draftCheckInListId.value = null
     errorMessage.value = t('configure.error_load_lists')
   } finally {
-    loadingLists.value = false
+    if (requestId === draftListRequestId.value) {
+      loadingLists.value = false
+    }
   }
 }
 
@@ -281,9 +300,9 @@ async function applySettings() {
         <div v-if="draftEventSlug">
           <p class="section-title mb-3">{{ t('configure.checkin_list_heading') }}</p>
           <div v-if="loadingLists" class="text-sm text-body-muted">{{ t('configure.loading_lists') }}</div>
-          <div v-else-if="availableCheckInLists.length" class="max-h-40 space-y-2 overflow-y-auto">
+          <div v-else-if="draftCheckInLists.length" class="max-h-40 space-y-2 overflow-y-auto">
             <label
-              v-for="list in availableCheckInLists"
+              v-for="list in draftCheckInLists"
               :key="list.id"
               class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition"
               :class="
