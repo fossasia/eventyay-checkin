@@ -207,9 +207,10 @@ async function applySettings() {
       checkinSettings.setAutoPrintForRole(selectedRole.value, draftAutoPrint.value)
     }
 
-    if (eventChanged) {
-      await processEventyayCheckInStore.reloadCheckInListsForCurrentEvent()
-    }
+    processEventyayCheckInStore.publishCheckInListDetails({
+      eventSlug: draftEventSlug.value,
+      lists: draftCheckInLists.value
+    })
 
     if (eventChanged || listChanged) {
       processEventyayCheckInStore.$reset()

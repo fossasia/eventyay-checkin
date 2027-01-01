@@ -50,6 +50,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
   const isGeneratingBadge = ref(false)
   const checkInListCache = ref(createEmptyCheckInListCache())
   const checkInListRequestCoordinator = createCheckInListRequestCoordinator()
+  let checkInListRequestGeneration = 0
   const autoPrintFeedback = ref(null)
   let autoPrintFeedbackTimer = null
   const badgeCustomizeRequest = ref(null)
@@ -80,6 +81,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
   }
 
   function invalidateCheckInListCache() {
+    checkInListRequestGeneration += 1
     checkInListCache.value = createEmptyCheckInListCache()
     checkInListRequestCoordinator.reset()
   }
@@ -91,6 +93,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
     const organizer = processApi.organizer
     const eventSlug = eventSlugOverride || processApi.eventSlug
     const limitCheckInLists = processApi.limitCheckInLists
+    const requestGeneration = checkInListRequestGeneration
 
     return checkInListRequestCoordinator.run(cacheKey, async () => {
       const api = createAuthorizedDeviceApi(url, apitoken)
@@ -100,24 +103,24 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
 
       let lists = Array.isArray(response) ? response : (response?.results || [])
 
-      // When the device is restricted to specific check-in lists, filter to only those
       if (limitCheckInLists && limitCheckInLists.length > 0) {
         const allowedIds = new Set(limitCheckInLists.map(Number))
-        lists = lists.filter((l) => allowedIds.has(Number(l.id)))
+        lists = lists.filter((list) => allowedIds.has(Number(list.id)))
       }
 
-      // Store the full list objects for the UI picker
-      availableCheckInLists.value = lists
-
       const listIds = lists.map((list) => list.id.toString())
-      checkInListCache.value = createCheckInListCache(cacheKey, listIds)
+
+      if (requestGeneration === checkInListRequestGeneration) {
+        availableCheckInLists.value = lists
+        checkInListCache.value = createCheckInListCache(cacheKey, listIds)
+      }
 
       return listIds
     })
   }
 
   async function getCheckInLists({ force = false, eventSlug: eventSlugOverride = null } = {}) {
-    const { processApi, cacheKey, isReady } = getEventListContext()
+    const { processApi, cacheKey } = getEventListContext()
     const fetchSlug = eventSlugOverride || processApi.eventSlug
 
     if (!processApi.organizer || !processApi.apitoken || !processApi.url || !fetchSlug) {
@@ -157,6 +160,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
       console.error('Failed to prefetch check-in lists:', error)
     }
   }
+
   async function getCheckInListDetails({ eventSlug } = {}) {
     const { processApi, organizer, apitoken, url, limitCheckInLists } =
       getEventListContext()
@@ -183,6 +187,22 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
       handleDeviceApiError(error, processApi)
       throw error
     }
+  }
+
+  function publishCheckInListDetails({ eventSlug, lists } = {}) {
+    const { processApi, organizer } = getEventListContext()
+
+    if (!eventSlug || eventSlug !== processApi.eventSlug || !Array.isArray(lists)) {
+      return
+    }
+
+    const cacheKey = buildCheckInListCacheKey(organizer, eventSlug)
+    const listIds = lists.map((list) => list.id.toString())
+
+    checkInListRequestGeneration += 1
+    checkInListRequestCoordinator.reset()
+    availableCheckInLists.value = lists
+    checkInListCache.value = createCheckInListCache(cacheKey, listIds)
   }
 
   async function reloadCheckInListsForCurrentEvent() {
@@ -1371,6 +1391,7 @@ export const useProcessEventyayCheckInStore = defineStore('processEventyayCheckI
     prefetchCheckInLists,
     getCheckInLists,
     getCheckInListDetails,
+    publishCheckInListDetails,
     reloadCheckInListsForCurrentEvent,
     refreshCheckInListsInBackground,
     invalidateCheckInListCache,

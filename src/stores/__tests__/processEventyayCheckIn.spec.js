@@ -1,3 +1,4 @@
+
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEventyayApi } from '@/stores/eventyayapi'
@@ -69,5 +70,86 @@ describe('processEventyayCheckIn store', () => {
 
     expect(mockGet).toHaveBeenCalledTimes(2)
     expect(store.availableCheckInLists).toEqual(sharedLists)
+  })
+
+  it('publishes accepted draft list details to shared state and cache', async () => {
+    const store = useProcessEventyayCheckInStore()
+
+    const sharedLists = [{ id: 999, name: 'Old shared list' }]
+    store.availableCheckInLists = sharedLists
+
+    const draftLists = [
+      { id: 1, name: 'Updated list A' },
+      { id: 2, name: 'New list B' }
+    ]
+
+    mockGet.mockResolvedValue(draftLists)
+
+    const fetchedLists = await store.getCheckInListDetails({
+      eventSlug: 'event-a'
+    })
+
+    expect(store.availableCheckInLists).toEqual(sharedLists)
+
+    store.publishCheckInListDetails({
+      eventSlug: 'event-a',
+      lists: fetchedLists
+    })
+
+    expect(store.availableCheckInLists).toEqual(draftLists)
+
+    await expect(store.getCheckInLists()).resolves.toEqual(['1', '2'])
+    expect(mockGet).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not publish draft lists for an event that is not active', async () => {
+    const store = useProcessEventyayCheckInStore()
+    const sharedLists = [{ id: 999, name: 'Main screen list' }]
+
+    store.availableCheckInLists = sharedLists
+
+    store.publishCheckInListDetails({
+      eventSlug: 'event-b',
+      lists: [{ id: 2, name: 'Event B list' }]
+    })
+
+    expect(store.availableCheckInLists).toEqual(sharedLists)
+
+    mockGet.mockResolvedValue([{ id: 999, name: 'Main screen list' }])
+
+    await expect(store.getCheckInLists()).resolves.toEqual(['999'])
+    expect(mockGet).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let an older request overwrite newly published list details', async () => {
+    const store = useProcessEventyayCheckInStore()
+    const staleResponse = deferred()
+
+    mockGet.mockReturnValue(staleResponse.promise)
+
+    const staleRequest = store.getCheckInLists()
+
+    await Promise.resolve()
+
+    expect(mockGet).toHaveBeenCalledTimes(1)
+
+    const publishedLists = [
+      { id: 1, name: 'New published list' }
+    ]
+
+    store.publishCheckInListDetails({
+      eventSlug: 'event-a',
+      lists: publishedLists
+    })
+
+    staleResponse.resolve([
+      { id: 10, name: 'Old stale list' }
+    ])
+
+    await expect(staleRequest).resolves.toEqual(['10'])
+
+    expect(store.availableCheckInLists).toEqual(publishedLists)
+    await expect(store.getCheckInLists()).resolves.toEqual(['1'])
+    expect(mockGet).toHaveBeenCalledTimes(1)
   })
 })
