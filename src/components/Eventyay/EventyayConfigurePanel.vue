@@ -41,6 +41,7 @@ const unlocking = ref(false)
 
 const draftEventSlug = ref('')
 const draftCheckInLists = ref([])
+const loadedDraftEventSlug = ref('')
 const draftListRequestId = ref(0)
 const draftCheckInListId = ref(null)
 const draftAutoPrint = ref(true)
@@ -81,6 +82,7 @@ function resetUnlockState() {
 async function loadListsForDraftEvent() {
   const requestId = ++draftListRequestId.value
   const requestedSlug = draftEventSlug.value
+  loadedDraftEventSlug.value = ''
 
   if (!requestedSlug) {
     draftCheckInLists.value = []
@@ -99,6 +101,7 @@ async function loadListsForDraftEvent() {
     if (requestedSlug !== draftEventSlug.value) return
 
     draftCheckInLists.value = lists
+    loadedDraftEventSlug.value = requestedSlug
     const currentId = draftCheckInListId.value
     const stillValid = lists.some((list) => String(list.id) === String(currentId))
     if (!stillValid) {
@@ -183,6 +186,11 @@ async function closePanel() {
 async function applySettings() {
   if (!draftEventSlug.value) {
     errorMessage.value = t('configure.error_select_event')
+    return
+  }
+
+  if (loadingLists.value || loadedDraftEventSlug.value !== draftEventSlug.value) {
+    errorMessage.value = t('configure.error_load_lists')
     return
   }
 
@@ -411,7 +419,7 @@ async function applySettings() {
           :text="saving ? t('common.saving') : t('common.save')"
           variant="primary"
           block
-          :disabled="saving || !draftEventSlug || !draftCheckInListId"
+          :disabled="saving || loadingLists || loadedDraftEventSlug !== draftEventSlug || !draftEventSlug || !draftCheckInListId"
           @click="applySettings"
         />
       </div>
