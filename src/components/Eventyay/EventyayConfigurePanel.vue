@@ -30,7 +30,7 @@ const showPinSetup = ref(false)
 
 const { selectedRole, limitCheckInLists, gateName, deviceName } = storeToRefs(processApi)
 const { events } = storeToRefs(eventStore)
-const { availableCheckInLists } = storeToRefs(processEventyayCheckInStore)
+
 const { autoPrintEnabled } = storeToRefs(checkinSettings)
 const { isEnabled: isPinLockEnabled, isLocked: isStationLocked } = storeToRefs(stationLock)
 
@@ -40,6 +40,9 @@ const unlockError = ref('')
 const unlocking = ref(false)
 
 const draftEventSlug = ref('')
+const draftCheckInLists = ref([])
+const loadedDraftEventSlug = ref('')
+const draftListRequestId = ref(0)
 const draftCheckInListId = ref(null)
 const draftAutoPrint = ref(true)
 const loadingLists = ref(false)
@@ -77,28 +80,44 @@ function resetUnlockState() {
 }
 
 async function loadListsForDraftEvent() {
-  if (!draftEventSlug.value) {
+  const requestId = ++draftListRequestId.value
+  const requestedSlug = draftEventSlug.value
+  loadedDraftEventSlug.value = ''
+
+  if (!requestedSlug) {
+    draftCheckInLists.value = []
     draftCheckInListId.value = null
+    loadingLists.value = false
     return
   }
 
   loadingLists.value = true
   try {
-    await processEventyayCheckInStore.getCheckInLists({
-      force: true,
-      eventSlug: draftEventSlug.value
+    const lists = await processEventyayCheckInStore.getCheckInListDetails({
+      eventSlug: requestedSlug
     })
-    const lists = availableCheckInLists.value
+
+    if (requestId !== draftListRequestId.value) return
+    if (requestedSlug !== draftEventSlug.value) return
+
+    draftCheckInLists.value = lists
+    loadedDraftEventSlug.value = requestedSlug
     const currentId = draftCheckInListId.value
     const stillValid = lists.some((list) => String(list.id) === String(currentId))
     if (!stillValid) {
       draftCheckInListId.value = lists.length === 1 ? lists[0].id : null
     }
   } catch (error) {
+    if (requestId !== draftListRequestId.value) return
+
     console.error('Failed to load check-in lists:', error)
+    draftCheckInLists.value = []
+    draftCheckInListId.value = null
     errorMessage.value = t('configure.error_load_lists')
   } finally {
-    loadingLists.value = false
+    if (requestId === draftListRequestId.value) {
+      loadingLists.value = false
+    }
   }
 }
 
@@ -170,6 +189,11 @@ async function applySettings() {
     return
   }
 
+  if (loadingLists.value || loadedDraftEventSlug.value !== draftEventSlug.value) {
+    errorMessage.value = t('configure.error_load_lists')
+    return
+  }
+
   if (!draftCheckInListId.value) {
     errorMessage.value = t('configure.error_select_list')
     return
@@ -191,9 +215,10 @@ async function applySettings() {
       checkinSettings.setAutoPrintForRole(selectedRole.value, draftAutoPrint.value)
     }
 
-    if (eventChanged) {
-      await processEventyayCheckInStore.reloadCheckInListsForCurrentEvent()
-    }
+    processEventyayCheckInStore.publishCheckInListDetails({
+      eventSlug: draftEventSlug.value,
+      lists: draftCheckInLists.value
+    })
 
     if (eventChanged || listChanged) {
       processEventyayCheckInStore.$reset()
@@ -281,9 +306,9 @@ async function applySettings() {
         <div v-if="draftEventSlug">
           <p class="section-title mb-3">{{ t('configure.checkin_list_heading') }}</p>
           <div v-if="loadingLists" class="text-sm text-body-muted">{{ t('configure.loading_lists') }}</div>
-          <div v-else-if="availableCheckInLists.length" class="max-h-40 space-y-2 overflow-y-auto">
+          <div v-else-if="draftCheckInLists.length" class="max-h-40 space-y-2 overflow-y-auto">
             <label
-              v-for="list in availableCheckInLists"
+              v-for="list in draftCheckInLists"
               :key="list.id"
               class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition"
               :class="
@@ -394,7 +419,7 @@ async function applySettings() {
           :text="saving ? t('common.saving') : t('common.save')"
           variant="primary"
           block
-          :disabled="saving || !draftEventSlug || !draftCheckInListId"
+          :disabled="saving || loadingLists || loadedDraftEventSlug !== draftEventSlug || !draftEventSlug || !draftCheckInListId"
           @click="applySettings"
         />
       </div>
